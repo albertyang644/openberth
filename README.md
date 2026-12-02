@@ -7,6 +7,14 @@ just a way to *see* it.
 
 ![OpenBerth in use](screenshots/openberth_screenshot1.png)
 
+> ### When in doubt, right-click.
+>
+> OpenBerth has almost no buttons on purpose. **Nearly every action lives in a
+> right-click menu on the thing it affects** — a TV, a berth title, or the ungrouped
+> section: rename, recolor, move, pop out, close, kill, copy the tmux target, delete
+> the berth with or without its TVs. If you're looking for a toolbar, there isn't one.
+> The context menus *are* the interface.
+
 ## Why
 
 Tmux already solves persistence and multiplexing. What it doesn't give you is a way to
@@ -18,10 +26,9 @@ your data: killing a tmux target is the one destructive action, and it always as
 first.
 
 The UI itself is built for speed, not beauty: color and layout exist so what you need
-is visually easy to find at a glance, not to look good in a screenshot. Almost
-everything — a TV, a berth, the ungrouped section — has a right-click menu with the
-full set of actions (rename, recolor, move, pop out, close, kill, copy target,
-delete-with-or-without-its-TVs) instead of buttons competing for space in the layout.
+is visually easy to find at a glance, not to look good in a screenshot. That's also why
+the actions live in context menus rather than buttons competing for space in the
+layout.
 
 ## Concept
 
@@ -34,6 +41,30 @@ delete-with-or-without-its-TVs) instead of buttons competing for space in the la
 - **Popping out** hands a TV to a real terminal window (wezterm) attached to the same
   tmux target — the session keeps running, and needs no OpenBerth process, whether
   it's popped out or not.
+
+## Getting rid of things
+
+The single most common question. OpenBerth separates *forgetting* something from
+*killing* it, so nothing destructive happens by accident — all of it is on the
+right-click menu of the TV or the berth title.
+
+| You want to… | Right-click | Pick | tmux processes |
+|---|---|---|---|
+| Hide a TV, keep the shell running | the TV | **Close TV** | untouched |
+| Actually kill the shell | the TV | **Kill Target** | **killed** (asks first) |
+| Empty a berth but keep the TVs | the berth title | **Unlink All TVs** | untouched — TVs go to Ungrouped |
+| Remove a berth, keep its TVs | the berth title | **Delete Berth** | untouched — TVs go to Ungrouped |
+| Remove a berth *and* its shells | the berth title | **Delete Berth and All TVs** | **killed** (asks first) |
+
+So: **"Delete Berth" is safe** — it only forgets the grouping, and its TVs survive as
+ungrouped. The one that kills processes is **"Delete Berth and All TVs"**, and it warns
+you with the count before it does anything.
+
+Closed TVs aren't gone either — `Ctrl+Shift+T` restores the last one, the same as a
+browser tab.
+
+The skull icon in the header is the nuclear option: it kills *every* TV and clears
+*every* berth. It asks twice, on purpose.
 
 ## Features
 
@@ -50,8 +81,6 @@ delete-with-or-without-its-TVs) instead of buttons competing for space in the la
   ([caveats](#status-and-caveats))
 - Pop out TVs into wezterm windows, docked as tabs per berth
 - Search across names, targets, and berths (Ctrl+P); restore closed TVs (Ctrl+Shift+T)
-- "Delete Berth" orphans its TVs (ungrouped); "Delete Berth and All TVs" kills them
-  first, so cleaning up a berth never leaves stray free-floating TVs behind
 - SQLite persistence (`~/.openberth.db`); CLI that works without GTK
 
 ## Install
@@ -75,6 +104,47 @@ openberth                   # list known TVs
 
 Configuration is read from `~/.openberth.toml` (see [.openberth.toml](.openberth.toml)
 for a documented example: theme, fonts, colors, poll interval, terminal command).
+
+## Surviving a reboot
+
+The **Save** button only writes a [tmux-resurrect](https://github.com/tmux-plugins/tmux-resurrect)
+snapshot. Restoring is done by [tmux-continuum](https://github.com/tmux-plugins/tmux-continuum),
+and it only runs **when a tmux server starts**. After a reboot nothing starts one, so
+your TVs stay gone until something does. To make it automatic:
+
+`~/.tmux.conf` (above the TPM line):
+
+```tmux
+set -g @continuum-restore 'on'
+set -g exit-empty off   # lets a bare `tmux start-server` stay up
+# The default list skips agents; this relaunches them in their saved directories.
+set -g @resurrect-processes '"~claude->claude --continue" "~codex->codex resume --last" "~grok->grok"'
+```
+
+`~/.config/systemd/user/tmux.service`:
+
+```ini
+[Unit]
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/tmux start-server
+ExecStop=%h/.tmux/plugins/tmux-resurrect/scripts/save.sh
+ExecStop=/usr/bin/tmux kill-server
+KillMode=control-group
+
+[Install]
+WantedBy=graphical-session.target
+```
+
+```bash
+systemctl --user daemon-reload && systemctl --user enable tmux.service
+```
+
+At login the server starts and continuum restores into it. At logout or shutdown it saves
+first. The server also lives in its own unit, so closing OpenBerth can never take it down.
 
 ## Development
 
