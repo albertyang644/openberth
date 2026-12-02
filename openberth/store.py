@@ -128,18 +128,6 @@ class Store:
         self.conn.execute("UPDATE berths SET color = ? WHERE id = ?", (color, berth_id))
         self.conn.commit()
 
-    def get_berth_window(self, berth_id: int) -> str | None:
-        row = self.conn.execute(
-            "SELECT wezterm_window_id FROM berths WHERE id = ?", (berth_id,)
-        ).fetchone()
-        return str(row["wezterm_window_id"]) if row and row["wezterm_window_id"] else None
-
-    def set_berth_window(self, berth_id: int, window_id: str | None) -> None:
-        self.conn.execute(
-            "UPDATE berths SET wezterm_window_id = ? WHERE id = ?", (window_id, berth_id)
-        )
-        self.conn.commit()
-
     def set_setting(self, key: str, value: str) -> None:
         self.conn.execute(
             "INSERT INTO settings(key, value) VALUES(?, ?) "

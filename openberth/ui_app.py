@@ -38,6 +38,7 @@ from openberth.tmux_actions import (
     pop_out_docked,
     pop_out_target,
     set_session_status_style,
+    save_tmux_resurrect,
 )
 
 gi.require_version("Gtk", "4.0")
@@ -214,6 +215,11 @@ class OpenBerthWindow(Gtk.ApplicationWindow):
         title = Gtk.Label(label="OpenBerth", xalign=0)
         title.set_css_classes(["hdr"])
         top.append(title)
+        save_button = Gtk.Button(label="Save")
+        save_button.set_css_classes(["primary-button", "save-button"])
+        save_button.set_tooltip_text("Save tmux sessions with tmux-resurrect")
+        save_button.connect("clicked", self._on_save_tmux_state)
+        top.append(save_button)
         link = Gtk.Button.new_from_icon_name("insert-link-symbolic")
         link.set_css_classes(["utility-button"])
         link.set_tooltip_text("Chain-Link Selected TVs Into a Berth")
@@ -957,7 +963,7 @@ class OpenBerthWindow(Gtk.ApplicationWindow):
         if t is None:
             return
         if self.config.terminal.dock_mode == "berth_dock":
-            ok = pop_out_docked(t.tmux_target, berth_id=t.berth_id, store=self.store)
+            ok = pop_out_docked(t.tmux_target)
         else:
             ok = pop_out_target(self.config, t.tmux_target)
         if not ok:
@@ -1482,6 +1488,13 @@ class OpenBerthWindow(Gtk.ApplicationWindow):
         dlg.connect("response", lambda d, _r: d.close())
         dlg.present()
 
+    def _on_save_tmux_state(self, *_args) -> None:
+        if not save_tmux_resurrect():
+            self._error_dialog(
+                "tmux-resurrect could not save. Check that tmux-resurrect is installed "
+                "at ~/.tmux/plugins/tmux-resurrect and that the tmux server is running."
+            )
+
     # ---------- hover preview ----------
 
     def _on_tile_hover_enter(self, _motion, _x, _y, target_id: int):
@@ -1830,6 +1843,17 @@ class OpenBerthWindow(Gtk.ApplicationWindow):
             border: 1px solid %(selection)s;
             border-radius: 7px;
             padding: 3px 8px;
+        }
+        /* The caret is drawn by the inner text node and does not pick up the
+           entry's color, so an unstyled rename box looks inert -- no blink means
+           nobody can tell the field is live. Set it on both nodes explicitly. */
+        .berth-name-edit,
+        .berth-name-edit > text {
+            caret-color: %(fg)s;
+        }
+        .berth-name-edit > text > selection {
+            background: %(selection)s;
+            color: #ffffff;
         }
         .berth-count {
             background: %(surface_alt)s;

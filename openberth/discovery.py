@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import subprocess
-
+from openberth.cmd import run
 from openberth.models import DiscoveredTarget
 
 # Ephemeral grouped-session views created by pop_out_docked() to give a
@@ -35,7 +34,7 @@ def _parse_tmux_line(line: str) -> DiscoveredTarget | None:
 
 
 def discover_tmux_targets() -> list[DiscoveredTarget]:
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "list-panes", "-a", "-F", "#{session_name}:#{window_index}.#{pane_index}"],
         check=False,
         text=True,
@@ -53,7 +52,7 @@ def discover_tmux_targets() -> list[DiscoveredTarget]:
 
 def tmux_server_running() -> bool:
     """Distinguish "no tmux server" from "server up, zero targets" for the UI."""
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "list-sessions"],
         check=False,
         text=True,

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import json
 import os
 import shlex
 import shutil
 import subprocess
 import time
 
+from openberth.cmd import run
 from openberth.config import OpenBerthConfig
 from openberth.discovery import EPHEMERAL_VIEW_PREFIX
 
@@ -19,6 +19,14 @@ def format_terminal_command(command: str, tmux_target: str) -> str:
         session=session,
         window_target=window_target,
     )
+
+
+def save_tmux_resurrect() -> bool:
+    """Ask tmux-resurrect to save the current server state."""
+    try:
+        return run(["tmux", "run-shell", "~/.tmux/plugins/tmux-resurrect/scripts/save.sh"], check=False).returncode == 0
+    except OSError:
+        return False
 
 
 def pop_out_target(config: OpenBerthConfig, tmux_target: str) -> bool:
@@ -34,7 +42,7 @@ def pop_out_target(config: OpenBerthConfig, tmux_target: str) -> bool:
 
 
 def _session_has_attached_client(session: str) -> bool:
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "list-clients", "-t", session], check=False, text=True, capture_output=True
     )
     return proc.returncode == 0 and bool(proc.stdout.strip())
@@ -86,7 +94,7 @@ def _ensure_copy_command() -> None:
     clipboard = _clipboard_command()
     if not clipboard:
         return
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "show-options", "-gv", "copy-command"],
         check=False,
         text=True,
@@ -94,7 +102,7 @@ def _ensure_copy_command() -> None:
     )
     if proc.returncode != 0 or proc.stdout.strip():
         return
-    subprocess.run(["tmux", "set-option", "-g", "copy-command", clipboard], check=False)
+    run(["tmux", "set-option", "-g", "copy-command", clipboard], check=False)
 
 
 def enable_mouse_selection(session: str) -> None:
@@ -117,8 +125,8 @@ def enable_mouse_selection(session: str) -> None:
     it's idempotent and safe to repeat on every attach. Alt+right-click
     (M-MouseDown3Pane) is left as a deliberate escape hatch to tmux's menu.
     """
-    subprocess.run(["tmux", "set-option", "-t", session, "mouse", "on"], check=False)
-    subprocess.run(["tmux", "unbind-key", "-T", "root", "MouseDown3Pane"], check=False)
+    run(["tmux", "set-option", "-t", session, "mouse", "on"], check=False)
+    run(["tmux", "unbind-key", "-T", "root", "MouseDown3Pane"], check=False)
     _ensure_copy_command()
 
 
@@ -137,14 +145,14 @@ def _prepare_attach_target(tmux_target: str) -> str:
     """
     session, window_target, pane_index = _target_parts(tmux_target)
     if not _session_has_attached_client(session):
-        subprocess.run(["tmux", "select-window", "-t", window_target], check=False)
-        subprocess.run(["tmux", "select-pane", "-t", tmux_target], check=False)
+        run(["tmux", "select-window", "-t", window_target], check=False)
+        run(["tmux", "select-pane", "-t", tmux_target], check=False)
         enable_mouse_selection(session)
         return session
 
     window_index = window_target.rsplit(":", 1)[1]
     view_name = _ephemeral_view_name()
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "new-session", "-d", "-t", session, "-s", view_name],
         check=False,
         text=True,
@@ -157,12 +165,12 @@ def _prepare_attach_target(tmux_target: str) -> str:
     # original already has a client attached -- flip mouse mode on the
     # ephemeral view, not underneath a terminal someone is actively using.
     enable_mouse_selection(view_name)
-    subprocess.run(
+    run(
         ["tmux", "set-hook", "-t", view_name, "client-detached", f"kill-session -t {view_name}"],
         check=False,
     )
-    subprocess.run(["tmux", "select-window", "-t", f"{view_name}:{window_index}"], check=False)
-    subprocess.run(
+    run(["tmux", "select-window", "-t", f"{view_name}:{window_index}"], check=False)
+    run(
         ["tmux", "select-pane", "-t", f"{view_name}:{window_index}.{pane_index}"],
         check=False,
     )
@@ -173,61 +181,20 @@ def attach_argv_for_target(tmux_target: str) -> list[str]:
     return ["tmux", "attach", "-t", _prepare_attach_target(tmux_target)]
 
 
-def _wezterm_cli_list() -> list[dict]:
-    proc = subprocess.run(
-        ["wezterm", "cli", "list", "--format", "json"], check=False, text=True, capture_output=True
-    )
-    if proc.returncode != 0:
-        return []
-    try:
-        return json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        return []
-
-
-def _window_id_for_pane(pane_id: str) -> str | None:
-    for pane in _wezterm_cli_list():
-        if str(pane.get("pane_id")) == str(pane_id):
-            return str(pane.get("window_id"))
-    return None
-
-
-def pop_out_docked(tmux_target: str, *, berth_id: int | None, store) -> bool:
+def pop_out_docked(tmux_target: str) -> bool:
     """Pop out via `wezterm cli spawn` instead of the ambiguous `wezterm start --`,
-    which can land in any already-running wezterm-gui instance. TVs in the same
-    berth are docked as tabs in one tracked window; ungrouped TVs each get a
-    fresh, deterministic new window instead of guessing."""
+    which can land in any already-running wezterm-gui instance. Each TV gets its
+    own window, so closing one never takes another TV's window with it."""
     argv = attach_argv_for_target(tmux_target)
-    window_id = store.get_berth_window(berth_id) if berth_id is not None else None
-    if window_id is not None and not any(
-        str(p.get("window_id")) == window_id for p in _wezterm_cli_list()
-    ):
-        window_id = None  # tracked window closed since last pop-out
-
-    if window_id is not None:
-        proc = subprocess.run(
-            ["wezterm", "cli", "spawn", "--window-id", window_id, "--", *argv],
-            check=False, text=True, capture_output=True,
-        )
-        if proc.returncode == 0:
-            return True
-        # tracked window vanished between the check and the spawn; fall through
-
-    proc = subprocess.run(
+    proc = run(
         ["wezterm", "cli", "spawn", "--new-window", "--", *argv],
         check=False, text=True, capture_output=True,
     )
-    if proc.returncode != 0:
-        return False
-    if berth_id is not None:
-        new_window_id = _window_id_for_pane(proc.stdout.strip())
-        if new_window_id is not None:
-            store.set_berth_window(berth_id, new_window_id)
-    return True
+    return proc.returncode == 0
 
 
 def _pane_pid(tmux_target: str) -> str | None:
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "display-message", "-p", "-t", tmux_target, "#{pane_pid}"],
         check=False,
         text=True,
@@ -238,7 +205,7 @@ def _pane_pid(tmux_target: str) -> str | None:
 
 
 def _pane_unique_id(tmux_target: str) -> str | None:
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "display-message", "-p", "-t", tmux_target, "#{pane_id}"],
         check=False,
         text=True,
@@ -256,18 +223,20 @@ def kill_target(tmux_target: str, *, confirmed: bool) -> bool:
     # tmux can reuse for a *different* pane the instant this window closes.
     pane_id = _pane_unique_id(tmux_target)
     check_target = pane_id or tmux_target
-    subprocess.run(["tmux", "kill-pane", "-t", tmux_target], check=False)
+    run(["tmux", "kill-pane", "-t", tmux_target], check=False)
     # kill-pane sends SIGHUP; processes that ignore it (nohup, traps, etc.)
     # keep the pane alive, so fall back to SIGKILL on the pane's process.
     if pid is not None and _pane_pid(check_target) is not None:
-        subprocess.run(["kill", "-9", pid], check=False)
+        run(["kill", "-9", pid], check=False)
     return _pane_pid(check_target) is None
 
 
 def tmux_server_running() -> bool:
-    # tmux exits when its last session closes, so there is no "server up but no
-    # sessions" state to distinguish: has-session succeeds iff a server is up.
-    proc = subprocess.run(["tmux", "has-session"], check=False, capture_output=True)
+    # has-session fails both with no server and with a server that has no
+    # sessions (exit-empty off). Treating the latter as "not running" is safe:
+    # spawn_tmux_session then wraps in systemd-run, which is harmless when a
+    # server already exists.
+    proc = run(["tmux", "has-session"], check=False, capture_output=True)
     return proc.returncode == 0
 
 
@@ -292,17 +261,17 @@ def spawn_tmux_session(argv: list[str]) -> subprocess.CompletedProcess:
     only needed for the one call that brings it into existence.
     """
     if tmux_server_running() or shutil.which("systemd-run") is None:
-        return subprocess.run(argv, check=False)
+        return run(argv, check=False)
     scoped = [
         "systemd-run", "--user", "--scope", "--quiet", "--collect",
         "--unit", f"openberth-tmux-{os.getpid()}-{time.time_ns()}",
         *argv,
     ]
-    proc = subprocess.run(scoped, check=False, capture_output=True)
+    proc = run(scoped, check=False, capture_output=True)
     if proc.returncode != 0:
         # Better a server in the wrong cgroup than no server at all: the user
         # gets a working app, just without the survival guarantee.
-        return subprocess.run(argv, check=False)
+        return run(argv, check=False)
     return proc
 
 
@@ -311,7 +280,7 @@ def create_target(session_name: str | None = None) -> str | None:
     proc = spawn_tmux_session(["tmux", "new-session", "-d", "-s", name])
     if proc.returncode != 0:
         return None
-    target = subprocess.run(
+    target = run(
         ["tmux", "list-panes", "-t", name, "-F", "#{session_name}:#{window_index}.#{pane_index}"],
         check=False,
         text=True,
@@ -323,7 +292,7 @@ def create_target(session_name: str | None = None) -> str | None:
 
 def set_session_status_style(tmux_target: str, bg: str, fg: str) -> bool:
     session = tmux_target.split(":", 1)[0]
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "set-option", "-t", session, "status-style", f"bg={bg},fg={fg}"],
         check=False,
     )
@@ -352,7 +321,7 @@ def scroll_target_history(tmux_target: str, *, up: bool, lines: int = 5) -> bool
             "scroll-up" if up else "scroll-down",
         ]
     )
-    proc = subprocess.run(argv, check=False)
+    proc = run(argv, check=False)
     return proc.returncode == 0
 
 
@@ -364,7 +333,7 @@ def exit_copy_mode(tmux_target: str) -> bool:
     partway through. Without this, the pane stays paused on the scrolled-back
     snapshot indefinitely after a copy.
     """
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "send-keys", "-X", "-t", tmux_target, "cancel"], check=False
     )
     return proc.returncode == 0
@@ -372,7 +341,7 @@ def exit_copy_mode(tmux_target: str) -> bool:
 
 def capture_last_lines(tmux_target: str, lines: int) -> list[str]:
     start = -max(1, lines)
-    proc = subprocess.run(
+    proc = run(
         ["tmux", "capture-pane", "-p", "-t", tmux_target, "-S", str(start)],
         check=False,
         text=True,

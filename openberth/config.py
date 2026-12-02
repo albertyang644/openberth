@@ -22,7 +22,7 @@ class TerminalConfig:
         '/usr/bin/wezterm start -- tmux attach -t {session} \\; '
         'select-window -t {window_target} \\; select-pane -t {target}'
     )
-    # "berth_dock": wezterm cli spawn, one tracked window per berth (reliable).
+    # "berth_dock": wezterm cli spawn, one window per TV (reliable).
     # "legacy_command": use `command` above as-is (for non-wezterm terminals).
     dock_mode: str = "berth_dock"
 

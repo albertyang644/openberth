@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock, patch
 
+from openberth.cmd import TIMEOUT_SECONDS
 from openberth.config import OpenBerthConfig, TerminalConfig
 from openberth.tmux_actions import (
     attach_argv_for_target,
@@ -38,8 +39,8 @@ class TmuxActionsTests(unittest.TestCase):
         self, _attached, run_mock
     ) -> None:
         self.assertEqual(attach_argv_for_target("forex:2.1"), ["tmux", "attach", "-t", "forex"])
-        run_mock.assert_any_call(["tmux", "select-window", "-t", "forex:2"], check=False)
-        run_mock.assert_any_call(["tmux", "select-pane", "-t", "forex:2.1"], check=False)
+        run_mock.assert_any_call(["tmux", "select-window", "-t", "forex:2"], check=False, timeout=TIMEOUT_SECONDS)
+        run_mock.assert_any_call(["tmux", "select-pane", "-t", "forex:2.1"], check=False, timeout=TIMEOUT_SECONDS)
 
     @patch("openberth.tmux_actions.time.time_ns", return_value=123)
     @patch("openberth.tmux_actions.os.getpid", return_value=456)
@@ -55,11 +56,12 @@ class TmuxActionsTests(unittest.TestCase):
         run_mock.assert_any_call(
             ["tmux", "new-session", "-d", "-t", "forex", "-s", view],
             check=False,
+            timeout=TIMEOUT_SECONDS,
             text=True,
             capture_output=True,
         )
-        run_mock.assert_any_call(["tmux", "select-window", "-t", f"{view}:2"], check=False)
-        run_mock.assert_any_call(["tmux", "select-pane", "-t", f"{view}:2.1"], check=False)
+        run_mock.assert_any_call(["tmux", "select-window", "-t", f"{view}:2"], check=False, timeout=TIMEOUT_SECONDS)
+        run_mock.assert_any_call(["tmux", "select-pane", "-t", f"{view}:2.1"], check=False, timeout=TIMEOUT_SECONDS)
 
     @patch("openberth.tmux_actions.time.time_ns", return_value=123)
     @patch("openberth.tmux_actions.os.getpid", return_value=456)
@@ -109,7 +111,7 @@ class TmuxActionsTests(unittest.TestCase):
         # this call cannot create one -- no need to pay for systemd-run
         spawn_tmux_session(["tmux", "new-session", "-d", "-s", "demo"])
         run_mock.assert_called_once_with(
-            ["tmux", "new-session", "-d", "-s", "demo"], check=False
+            ["tmux", "new-session", "-d", "-s", "demo"], check=False, timeout=TIMEOUT_SECONDS
         )
 
     @patch("openberth.tmux_actions.shutil.which", return_value=None)
@@ -118,7 +120,7 @@ class TmuxActionsTests(unittest.TestCase):
     def test_falls_back_to_plain_start_without_systemd_run(self, run_mock, _up, _which) -> None:
         spawn_tmux_session(["tmux", "new-session", "-d", "-s", "demo"])
         run_mock.assert_called_once_with(
-            ["tmux", "new-session", "-d", "-s", "demo"], check=False
+            ["tmux", "new-session", "-d", "-s", "demo"], check=False, timeout=TIMEOUT_SECONDS
         )
 
     @patch("openberth.tmux_actions.shutil.which", return_value="/usr/bin/systemd-run")
@@ -148,6 +150,7 @@ class TmuxActionsTests(unittest.TestCase):
         run_mock.assert_called_once_with(
             ["tmux", "set-option", "-t", "forex", "status-style", "bg=#3b82f6,fg=#f8fafc"],
             check=False,
+            timeout=TIMEOUT_SECONDS,
         )
 
     @patch("openberth.tmux_actions.subprocess.run", return_value=Mock(returncode=0))
@@ -170,6 +173,7 @@ class TmuxActionsTests(unittest.TestCase):
                 "scroll-up",
             ],
             check=False,
+            timeout=TIMEOUT_SECONDS,
         )
 
     @patch("openberth.tmux_actions.subprocess.run", return_value=Mock(returncode=0))
@@ -187,13 +191,14 @@ class TmuxActionsTests(unittest.TestCase):
                 "scroll-down",
             ],
             check=False,
+            timeout=TIMEOUT_SECONDS,
         )
 
     @patch("openberth.tmux_actions.subprocess.run", return_value=Mock(returncode=0))
     def test_exit_copy_mode_sends_cancel(self, run_mock) -> None:
         self.assertTrue(exit_copy_mode("forex:2.1"))
         run_mock.assert_called_once_with(
-            ["tmux", "send-keys", "-X", "-t", "forex:2.1", "cancel"], check=False
+            ["tmux", "send-keys", "-X", "-t", "forex:2.1", "cancel"], check=False, timeout=TIMEOUT_SECONDS
         )
 
     @patch("openberth.tmux_actions.shutil.which", side_effect=lambda c: "/usr/bin/xclip")
@@ -207,14 +212,15 @@ class TmuxActionsTests(unittest.TestCase):
     ) -> None:
         enable_mouse_selection("forex")
         run_mock.assert_any_call(
-            ["tmux", "set-option", "-t", "forex", "mouse", "on"], check=False
+            ["tmux", "set-option", "-t", "forex", "mouse", "on"], check=False, timeout=TIMEOUT_SECONDS
         )
         run_mock.assert_any_call(
-            ["tmux", "unbind-key", "-T", "root", "MouseDown3Pane"], check=False
+            ["tmux", "unbind-key", "-T", "root", "MouseDown3Pane"], check=False, timeout=TIMEOUT_SECONDS
         )
         run_mock.assert_any_call(
             ["tmux", "set-option", "-g", "copy-command", "xclip -selection clipboard -i"],
             check=False,
+            timeout=TIMEOUT_SECONDS,
         )
 
     @patch("openberth.tmux_actions.shutil.which", side_effect=lambda c: "/usr/bin/xclip")
