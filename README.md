@@ -79,7 +79,7 @@ The skull icon in the header is the nuclear option: it kills *every* TV and clea
 - Embedded VTE terminal with drag-to-edge autoscroll, copy-on-select, and right-click
   paste — tmux owns the mouse, so it behaves like a normal window
   ([caveats](#status-and-caveats))
-- Pop out TVs into wezterm windows, docked as tabs per berth
+- Pop out TVs into wezterm windows, one window per TV
 - Search across names, targets, and berths (Ctrl+P); restore closed TVs (Ctrl+Shift+T)
 - SQLite persistence (`~/.openberth.db`); CLI that works without GTK
 
